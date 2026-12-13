@@ -25,6 +25,12 @@
     .plot-shell { background: white; border-radius: 10px; padding: .55rem; box-shadow: 0 2px 12px #0001; min-width: 0; }
     .plot-shell h2 { margin: .1rem 0 .2rem; font-size: clamp(.72rem, .9vw, .95rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .plot { width: 100%; height: clamp(250px, 36vh, 390px); }
+    .series-player { display: flex; flex-direction: column; gap: .35rem; }
+    .series-player img { width: 100%; height: calc(100% - 38px); min-height: 0; object-fit: contain; background: #101820; }
+    .series-controls { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .5rem; align-items: center; }
+    .series-controls button { padding: .35rem .55rem; white-space: nowrap; }
+    .series-controls input[type="range"] { min-width: 0; padding: 0; }
+    .series-toggle { margin-top: .35rem; padding: .4rem .65rem; }
     .controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .35rem; margin-top: .55rem; align-items: end; }
     .controls label { font-size: .82rem; }
     .controls input, .controls select, .controls button { min-width: 0; padding: .45rem; }
@@ -78,6 +84,17 @@
       <div class="plot-shell">
         <h2>{{ title }}</h2>
         <div id="plot-{{ id }}" class="plot"></div>
+        {% if id == "original" %}
+        <div id="series-player" class="series-player plot" hidden>
+          <img id="series-frame" alt="TIFF frame 1">
+          <div class="series-controls">
+            <button id="series-play" type="button">Pause</button>
+            <input id="series-slider" type="range" min="0" value="0" step="1" aria-label="TIFF frame">
+            <span id="series-label"></span>
+          </div>
+        </div>
+        <button id="series-toggle" class="series-toggle" type="button">Play image series</button>
+        {% endif %}
         <div class="controls" hidden>
           <label>X minimum<input id="{{ id }}-xmin" type="number" step="any"></label>
           <label>X maximum<input id="{{ id }}-xmax" type="number" step="any"></label>
@@ -121,7 +138,10 @@
     const dashboard = {{ charts_json | safe }};
     const charts = dashboard.charts || {};
     const tileData = dashboard.tileData || {};
+    const movieFrames = dashboard.movieFrames || [];
     let selectedTile = tileData.selected || [0, 0];
+    let seriesTimer = null;
+    let seriesFrameIndex = 0;
     const plotConfig = {
       displayModeBar: true,
       displaylogo: false,
@@ -256,10 +276,69 @@
       });
     }
 
+    function showSeriesFrame(index) {
+      seriesFrameIndex = Math.max(0, Math.min(index, movieFrames.length - 1));
+      const time = tileData.x?.[seriesFrameIndex];
+      document.getElementById("series-frame").src = movieFrames[seriesFrameIndex];
+      document.getElementById("series-frame").alt =
+        `TIFF frame ${seriesFrameIndex + 1}`;
+      document.getElementById("series-slider").value = seriesFrameIndex;
+      document.getElementById("series-label").textContent =
+        `Frame ${seriesFrameIndex + 1} / ${movieFrames.length}` +
+        (Number.isFinite(time) ? ` · ${time.toFixed(1)} s` : "");
+    }
+
+    function pauseSeries() {
+      if (seriesTimer !== null) {
+        window.clearInterval(seriesTimer);
+        seriesTimer = null;
+      }
+      document.getElementById("series-play").textContent = "Play";
+    }
+
+    function playSeries() {
+      if (movieFrames.length < 2 || seriesTimer !== null) return;
+      if (seriesFrameIndex >= movieFrames.length - 1) showSeriesFrame(0);
+      document.getElementById("series-play").textContent = "Pause";
+      seriesTimer = window.setInterval(() => {
+        showSeriesFrame((seriesFrameIndex + 1) % movieFrames.length);
+      }, 150);
+    }
+
+    function toggleSeries() {
+      const player = document.getElementById("series-player");
+      const plot = document.getElementById("plot-original");
+      const button = document.getElementById("series-toggle");
+      if (player.hidden) {
+        plot.style.display = "none";
+        player.hidden = false;
+        button.textContent = "Show mean projection";
+        showSeriesFrame(0);
+        playSeries();
+      } else {
+        pauseSeries();
+        player.hidden = true;
+        plot.style.display = "";
+        button.textContent = "Play image series";
+        Plotly.Plots.resize(plot);
+      }
+    }
+
     async function renderCharts() {
       if (!charts || Object.keys(charts).length === 0) return;
       document.getElementById("results").hidden = false;
       document.getElementById("toggle-controls").addEventListener("click", toggleControls);
+      const seriesSlider = document.getElementById("series-slider");
+      seriesSlider.max = Math.max(0, movieFrames.length - 1);
+      document.getElementById("series-toggle").addEventListener("click", toggleSeries);
+      document.getElementById("series-play").addEventListener("click", () => {
+        if (seriesTimer === null) playSeries();
+        else pauseSeries();
+      });
+      seriesSlider.addEventListener("input", () => {
+        pauseSeries();
+        showSeriesFrame(Number(seriesSlider.value));
+      });
       for (const [id, chart] of Object.entries(charts)) {
         const layout = {
           ...chart.layout,

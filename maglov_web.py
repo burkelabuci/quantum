@@ -1,5 +1,7 @@
 """Local-only Plotly interface for the tile MFE analysis."""
 
+import base64
+import io
 import json
 import os
 import shutil
@@ -7,11 +9,13 @@ import tempfile
 
 import numpy as np
 from flask import Flask, Response, render_template, request
+from PIL import Image
 from plotly.offline import get_plotlyjs
 from plotly.utils import PlotlyJSONEncoder
 from werkzeug.utils import secure_filename
 
 import tile_mfe_map_dF_plotly_v2 as analysis
+import tifffile
 
 
 app = Flask(__name__)
@@ -36,6 +40,37 @@ def _percentile_limit(data, percentile=99):
         return None
     limit = float(np.percentile(values, percentile))
     return limit if limit > 0 else None
+
+
+def _encode_movie_frames(tif_path, intensity_limit, max_dimension=480):
+    frames = []
+    with tifffile.TiffFile(tif_path) as tif:
+        for page in tif.pages:
+            frame = np.asarray(page.asarray(), dtype=np.float32)
+            if frame.ndim == 3:
+                frame = frame[:, :, :3].mean(axis=2)
+            if frame.ndim != 2:
+                raise ValueError(
+                    f"Movie preview requires 2D TIFF frames; got {frame.shape}."
+                )
+            frame = np.nan_to_num(
+                frame, copy=False, nan=0.0,
+                posinf=intensity_limit, neginf=0.0,
+            )
+            frame = np.clip(frame * (255.0 / intensity_limit), 0, 255)
+            image = Image.fromarray(frame.astype(np.uint8))
+            image.thumbnail(
+                (max_dimension, max_dimension), Image.Resampling.LANCZOS
+            )
+            encoded = io.BytesIO()
+            image.save(encoded, format="JPEG", quality=78, optimize=True)
+            frames.append(
+                "data:image/jpeg;base64,"
+                + base64.b64encode(encoded.getvalue()).decode("ascii")
+            )
+    if not frames:
+        raise ValueError(f"No frames read from {tif_path}")
+    return frames
 
 
 def _base_layout(title, x_title, y_title, *, square=False):
@@ -174,7 +209,7 @@ def _magnet_shapes(x, magnet_state):
     return shapes
 
 
-def _build_charts(data):
+def _build_charts(data, movie_frames):
     results = data["results"]
     grid = data["grid"]
     tile_px = data["tile_px"]
@@ -338,7 +373,11 @@ def _build_charts(data):
         "raw_diff": results["raw_diff_counts"],
         "target": target,
     }
-    return {"charts": charts, "tileData": tile_data}
+    return {
+        "charts": charts,
+        "tileData": tile_data,
+        "movieFrames": movie_frames,
+    }
 
 
 @app.get("/plotly.js")
@@ -385,7 +424,11 @@ def analyze():
             show_plot=False,
             allow_desktop_magnet_input=False,
         )
-        dashboard = _build_charts(result)
+        movie_limit = max(
+            float(np.nanpercentile(result["mean_image"], 99)), 1.0
+        )
+        movie_frames = _encode_movie_frames(tif_path, movie_limit)
+        dashboard = _build_charts(result, movie_frames)
         charts_json = json.dumps(dashboard, cls=PlotlyJSONEncoder)
         return render_template(
             "maglov.html",

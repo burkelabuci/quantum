@@ -21,6 +21,9 @@ Then open `http://127.0.0.1:5000` in Google Chrome.
 
 All ten plots are arranged in a compact five-by-two dashboard. The scale
 controls are hidden by default; use **Show scale controls** to reveal them.
+In the **Original image** panel, choose **Play image series** to view the TIFF
+frames with play/pause and frame-scrubbing controls. The browser receives
+downscaled previews; the original upload is still removed after analysis.
 
 The scale defaults to the existing 0.214 um/pixel calibration at 960 pixels
 wide and rescales automatically with image width. If the image uses a different
