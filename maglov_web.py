@@ -90,7 +90,7 @@ def _image_figure(title, data, extent, colorscale, *, zmin=None, zmax=None,
             "colorscale": "Viridis",
             "zmin": overlay_min,
             "zmax": overlay_max,
-            "opacity": analysis.MERGED_MAP_ALPHA,
+            "opacity": 0.35,
             "showscale": False,
             "hovertemplate": "x=%{x:.2f} um<br>y=%{y:.2f} um<br>value=%{z:.4g}<extra></extra>",
         })
@@ -187,26 +187,23 @@ def _build_charts(data):
     target = analysis.TARGET_FREQUENCY_HZ
 
     dft_limit = _percentile_limit(display_maps["dft_amp_gated"])
-    raw_limit = _symmetric_limit(display_maps["raw_diff_counts"])
-    raw_percent_limit = _symmetric_limit(display_maps["raw_diff_percent"])
-    lsq_limit = _percentile_limit(display_maps["lsq_amp"])
-    snr_limit = _percentile_limit(display_maps["snr"])
-
     charts = {
         "original": _image_figure(
-            "Original image (mean projection)",
+            "Original image (mean projection)<br>"
+            "click a tile to inspect it",
             mean_image,
             extent,
-            "Gray",
+            "Greys",
             zmin=0,
-            zmax=float(np.nanpercentile(mean_image, 99.5)),
+            zmax=float(np.nanpercentile(mean_image, 99)),
             colorbar_title="Mean intensity (counts)",
             grid=grid,
             tile_px=tile_px,
             um_per_px=um_per_px,
         ),
         "dft": _image_figure(
-            f"DFT amplitude of deltaF at {target:g} Hz",
+            f"Mapping: DFT amplitude of deltaF at {target:g} Hz<br>"
+            "click a tile to inspect it",
             display_maps["dft_amp_gated"],
             extent,
             "Viridis",
@@ -218,10 +215,11 @@ def _build_charts(data):
             um_per_px=um_per_px,
         ),
         "merged": _image_figure(
-            "Merged: DFT amplitude on original",
+            "Merged: mapping on original<br>"
+            "click a tile to inspect it",
             mean_image,
             extent,
-            "Gray",
+            "Greys",
             zmin=0,
             zmax=float(np.nanpercentile(mean_image, 99.5)),
             colorbar_title="Mean intensity (counts)",
@@ -229,54 +227,6 @@ def _build_charts(data):
             tile_px=tile_px,
             um_per_px=um_per_px,
             overlay=(display_maps["dft_amp_gated"], 0, dft_limit),
-        ),
-        "raw": _image_figure(
-            "Raw magnet ON - OFF",
-            display_maps["raw_diff_counts"],
-            extent,
-            "RdBu_r",
-            zmin=-raw_limit if raw_limit else None,
-            zmax=raw_limit,
-            colorbar_title="Counts",
-            grid=grid,
-            tile_px=tile_px,
-            um_per_px=um_per_px,
-        ),
-        "raw_percent": _image_figure(
-            "Raw magnet ON - OFF (% of OFF)",
-            display_maps["raw_diff_percent"],
-            extent,
-            "RdBu_r",
-            zmin=-raw_percent_limit if raw_percent_limit else None,
-            zmax=raw_percent_limit,
-            colorbar_title="Percent",
-            grid=grid,
-            tile_px=tile_px,
-            um_per_px=um_per_px,
-        ),
-        "lsq": _image_figure(
-            f"LSQ amplitude at {target:g} Hz",
-            display_maps["lsq_amp"],
-            extent,
-            "Viridis",
-            zmin=0,
-            zmax=lsq_limit,
-            colorbar_title="Amplitude (counts)",
-            grid=grid,
-            tile_px=tile_px,
-            um_per_px=um_per_px,
-        ),
-        "snr": _image_figure(
-            "SNR (DFT amplitude / noise floor)",
-            display_maps["snr"],
-            extent,
-            "Magma",
-            zmin=0,
-            zmax=snr_limit,
-            colorbar_title="SNR",
-            grid=grid,
-            tile_px=tile_px,
-            um_per_px=um_per_px,
         ),
     }
 
@@ -293,7 +243,7 @@ def _build_charts(data):
     shapes = _magnet_shapes(x, data["magnet_state"])
 
     charts["raw_trace"] = _line_figure(
-        f"Tile ({tx}, {ty}) raw trace",
+        f"Tile ({tx}, {ty})",
         "Time (s)",
         "Mean intensity (counts)",
         [
@@ -311,7 +261,8 @@ def _build_charts(data):
         x_range=[float(x[0]), float(x[-1])],
     )
     charts["delta_f"] = _line_figure(
-        f"Tile ({tx}, {ty}) deltaF",
+        f"deltaF (counts), ON-OFF "
+        f"{results['raw_diff_counts'][ty, tx]:.2f}",
         "Time (s)",
         "deltaF (counts)",
         [
@@ -325,9 +276,26 @@ def _build_charts(data):
         shapes=shapes,
         x_range=[float(x[0]), float(x[-1])],
     )
+    normalized = 100.0 * (data["normalized"][:, ty, tx] - 1.0)
+    charts["normalized"] = _line_figure(
+        "Normalized trace (MFE)",
+        "Time (s)",
+        "deltaF/F (%)",
+        [
+            {"type": "scatter", "mode": "lines+markers",
+             "x": x, "y": normalized, "name": "Normalized trace",
+             "line": {"width": 1}, "marker": {"size": 5,
+                                              "color": "#2ca02c"}},
+            {"type": "scatter", "mode": "markers",
+             "x": x[~mask], "y": normalized[~mask],
+             "name": "Excluded", "marker": {"size": 8, "symbol": "x"}},
+        ],
+        shapes=shapes,
+        x_range=[float(x[0]), float(x[-1])],
+    )
     spectrum = data["amplitude"][:, j]
     charts["spectrum"] = _line_figure(
-        f"Tile ({tx}, {ty}) DFT spectrum",
+        "DFT spectrum (zoom)",
         "Frequency (Hz)",
         "Amplitude (counts)",
         [
@@ -347,7 +315,30 @@ def _build_charts(data):
         y_range=[0, float(np.nanpercentile(
             spectrum[data["freqs"] <= analysis.DFT_ZOOM_MAX_HZ], 99.5) * 1.05)],
     )
-    return charts
+    tile_data = {
+        "selected": [tx, ty],
+        "x": data["x"],
+        "series": data["series"],
+        "fit": data["fit_all"],
+        "normalized": data["normalized"],
+        "mask": data["fit_mask"],
+        "freqs": data["freqs"],
+        "amplitude": data["amplitude"],
+        "x_starts": grid["x_starts"],
+        "y_starts": grid["y_starts"],
+        "tile_px": tile_px,
+        "um_per_px": um_per_px,
+        "n_x": grid["n_x"],
+        "n_y": grid["n_y"],
+        "magnet_state": data["magnet_state"],
+        "peak_freq": results["peak_freq"],
+        "peak_amp": results["peak_amp"],
+        "lsq_amp": results["lsq_amp"],
+        "lsq_se": results["lsq_se"],
+        "raw_diff": results["raw_diff_counts"],
+        "target": target,
+    }
+    return {"charts": charts, "tileData": tile_data}
 
 
 @app.get("/plotly.js")
@@ -394,8 +385,8 @@ def analyze():
             show_plot=False,
             allow_desktop_magnet_input=False,
         )
-        charts = _build_charts(result)
-        charts_json = json.dumps(charts, cls=PlotlyJSONEncoder)
+        dashboard = _build_charts(result)
+        charts_json = json.dumps(dashboard, cls=PlotlyJSONEncoder)
         return render_template(
             "maglov.html",
             charts_json=charts_json,

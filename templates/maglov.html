@@ -8,22 +8,23 @@
     :root { color-scheme: light; font-family: Arial, sans-serif; }
     body { margin: 0; background: #f4f6f8; color: #17202a; }
     [hidden] { display: none !important; }
-    header { padding: 1rem max(1rem, calc((100% - 1900px) / 2)); background: #17202a; color: white; }
+    header { padding: .55rem max(1rem, calc((100% - 1900px) / 2)); background: #17202a; color: white; }
     header h1 { margin: 0 0 .25rem; font-size: clamp(1.35rem, 2vw, 2rem); }
-    main { max-width: 1900px; margin: auto; padding: 1rem 1rem 2rem; }
-    .card { background: white; border-radius: 12px; padding: 1.25rem; box-shadow: 0 2px 12px #0001; margin-bottom: 1.5rem; }
+    main { max-width: 1900px; margin: auto; padding: .5rem 1rem 1rem; }
+    .card { background: white; border-radius: 12px; padding: .75rem 1rem; box-shadow: 0 2px 12px #0001; margin-bottom: .65rem; }
     .upload-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
     label { display: grid; gap: .35rem; font-weight: 600; }
     input, button, select { font: inherit; padding: .65rem; border: 1px solid #ccd3da; border-radius: 6px; }
     button { background: #1668b2; color: white; border: 0; cursor: pointer; font-weight: 700; }
     .note { color: #52606d; font-size: .9rem; }
     .error { color: #a40000; font-weight: 700; }
-    .results-toolbar { display: flex; justify-content: flex-end; margin-bottom: .75rem; }
+    .results-toolbar { display: flex; justify-content: flex-end; margin-bottom: .35rem; }
     .results-toolbar button { padding: .55rem .85rem; }
-    .plot-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .75rem; }
+    .plot-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; }
+    .plot-grid.bottom-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .plot-shell { background: white; border-radius: 10px; padding: .55rem; box-shadow: 0 2px 12px #0001; min-width: 0; }
-    .plot-shell h2 { margin: .15rem 0 .45rem; font-size: clamp(.78rem, 1vw, 1rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .plot { width: 100%; height: clamp(170px, 20vh, 220px); }
+    .plot-shell h2 { margin: .1rem 0 .2rem; font-size: clamp(.72rem, .9vw, .95rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .plot { width: 100%; height: clamp(250px, 36vh, 390px); }
     .controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .35rem; margin-top: .55rem; align-items: end; }
     .controls label { font-size: .82rem; }
     .controls input, .controls select, .controls button { min-width: 0; padding: .45rem; }
@@ -32,7 +33,7 @@
     .modebar { opacity: 1 !important; }
     .status { font-weight: 700; }
     @media (max-width: 1100px) {
-      .plot-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .plot-grid, .plot-grid.bottom-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .plot { height: clamp(190px, 28vh, 280px); }
     }
     @media (max-width: 700px) {
@@ -70,13 +71,29 @@
       {% for id, title in [
         ('original', 'Original image'),
         ('dft', 'DFT amplitude'),
-        ('merged', 'Merged image'),
-        ('raw', 'Raw ON - OFF'),
-        ('raw_percent', 'Raw ON - OFF percent'),
-        ('lsq', 'LSQ amplitude'),
-        ('snr', 'SNR'),
+        ('merged', 'Merged image')
+      ] %}
+      <div class="plot-shell">
+        <h2>{{ title }}</h2>
+        <div id="plot-{{ id }}" class="plot"></div>
+        <div class="controls" hidden>
+          <label>X minimum<input id="{{ id }}-xmin" type="number" step="any"></label>
+          <label>X maximum<input id="{{ id }}-xmax" type="number" step="any"></label>
+          <label>Y minimum<input id="{{ id }}-ymin" type="number" step="any"></label>
+          <label>Y maximum<input id="{{ id }}-ymax" type="number" step="any"></label>
+          <label>X scale<select id="{{ id }}-xtype"><option value="linear">Linear</option><option value="log">Log</option></select></label>
+          <label>Y scale<select id="{{ id }}-ytype"><option value="linear">Linear</option><option value="log">Log</option></select></label>
+          <button type="button" onclick="applyLimits('{{ id }}')">Apply limits</button>
+          <button type="button" onclick="autoscale('{{ id }}')">Autoscale</button>
+        </div>
+      </div>
+      {% endfor %}
+      </div>
+      <div class="plot-grid bottom-row">
+      {% for id, title in [
         ('raw_trace', 'Tile raw trace'),
         ('delta_f', 'Tile deltaF'),
+        ('normalized', 'Normalized trace'),
         ('spectrum', 'Tile DFT spectrum')
       ] %}
       <div class="plot-shell">
@@ -99,7 +116,10 @@
   </main>
   <script src="/plotly.js"></script>
   <script>
-    const charts = {{ charts_json | safe }};
+    const dashboard = {{ charts_json | safe }};
+    const charts = dashboard.charts || {};
+    const tileData = dashboard.tileData || {};
+    let selectedTile = tileData.selected || [0, 0];
     const plotConfig = {
       displayModeBar: true,
       displaylogo: false,
@@ -141,6 +161,87 @@
       });
     }
 
+    function tileForPoint(point) {
+      const x = tileData.x_starts.map((start, index) =>
+        (start + tileData.tile_px / 2) * tileData.um_per_px);
+      const y = tileData.y_starts.map((start, index) =>
+        (start + tileData.tile_px / 2) * tileData.um_per_px);
+      const tx = x.reduce((best, value, index) =>
+        Math.abs(value - point.x) < Math.abs(x[best] - point.x) ? index : best, 0);
+      const ty = y.reduce((best, value, index) =>
+        Math.abs(value - point.y) < Math.abs(y[best] - point.y) ? index : best, 0);
+      return [tx, ty];
+    }
+
+    function selectionShape(tx, ty) {
+      const x0 = tileData.x_starts[tx] * tileData.um_per_px;
+      const y0 = tileData.y_starts[ty] * tileData.um_per_px;
+      const size = tileData.tile_px * tileData.um_per_px;
+      return {
+        type: "rect",
+        x0, x1: x0 + size,
+        y0, y1: y0 + size,
+        line: {color: "red", width: 3},
+        fillcolor: "rgba(0,0,0,0)"
+      };
+    }
+
+    function updateTile(tx, ty) {
+      selectedTile = [tx, ty];
+      const index = ty * tileData.n_x + tx;
+      const x = tileData.x;
+      const series = tileData.series.map(frame => frame[ty][tx]);
+      const fit = tileData.fit.map(frame => frame[ty][tx]);
+      const normalized = tileData.normalized.map(frame =>
+        100 * (frame[ty][tx] - 1));
+      const mask = tileData.mask.map(frame => frame[ty][tx]);
+      const excluded = mask.map((value, i) => value ? null : i);
+      const included = excluded.filter(value => value !== null);
+      const spectrum = tileData.amplitude.map(frame => frame[index]);
+      const peakFrequency = tileData.peak_freq[ty][tx];
+      const peakAmplitude = tileData.peak_amp[ty][tx];
+      const targetAmplitude = tileData.lsq_amp[ty][tx];
+      const targetError = tileData.lsq_se[ty][tx];
+      const rawDifference = tileData.raw_diff[ty][tx];
+      const title = `Tile (${tx}, ${ty})`;
+
+      Plotly.restyle("plot-raw_trace", {
+        x: [x, x, x.filter((_, i) => !mask[i])],
+        y: [series, fit, series.filter((_, i) => !mask[i])]
+      });
+      Plotly.relayout("plot-raw_trace", {"title.text": title});
+
+      Plotly.restyle("plot-delta_f", {
+        x: [x, x.filter((_, i) => !mask[i])],
+        y: [series.map((value, i) => value - fit[i]),
+            series.filter((_, i) => !mask[i]).map((value, i) =>
+              value - fit[included[i]])]
+      });
+      Plotly.relayout("plot-delta_f", {
+        "title.text": `deltaF (counts), ON-OFF ${rawDifference.toFixed(2)}`
+      });
+
+      Plotly.restyle("plot-normalized", {
+        x: [x, x.filter((_, i) => !mask[i])],
+        y: [normalized, normalized.filter((_, i) => !mask[i])]
+      });
+
+      Plotly.restyle("plot-spectrum", {
+        x: [tileData.freqs, [peakFrequency], [tileData.target]],
+        y: [spectrum, [peakAmplitude], [targetAmplitude]]
+      });
+      Plotly.relayout("plot-spectrum", {
+        "title.text": "DFT spectrum (zoom)"
+      });
+
+      ["original", "dft", "merged"].forEach(id => {
+        const baseShapes = charts[id].layout.shapes || [];
+        Plotly.relayout(`plot-${id}`, {
+          shapes: [...baseShapes, selectionShape(tx, ty)]
+        });
+      });
+    }
+
     function toggleControls() {
       const button = document.getElementById("toggle-controls");
       const controls = document.querySelectorAll(".controls");
@@ -165,7 +266,15 @@
           yaxis: { ...chart.layout.yaxis, fixedrange: false }
         };
         await Plotly.newPlot(`plot-${id}`, chart.data, layout, plotConfig);
+        if (["original", "dft", "merged"].includes(id)) {
+          document.getElementById(`plot-${id}`).on("plotly_click", event => {
+            if (event.points?.[0]) {
+              updateTile(...tileForPoint(event.points[0]));
+            }
+          });
+        }
       }
+      updateTile(...selectedTile);
     }
     renderCharts();
   </script>
