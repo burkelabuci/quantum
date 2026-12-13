@@ -33,13 +33,15 @@
     .modebar { opacity: 1 !important; }
     .status { font-weight: 700; }
     @media (max-width: 1100px) {
-      .plot-grid, .plot-grid.bottom-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .plot-grid.bottom-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .plot { height: clamp(190px, 28vh, 280px); }
+      .plot-grid:not(.bottom-row) .plot { height: clamp(250px, 38vh, 320px); }
     }
     @media (max-width: 700px) {
       .plot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .plot { height: 230px; }
+      .plot-grid:not(.bottom-row) .plot { height: 230px; }
     }
   </style>
 </head>

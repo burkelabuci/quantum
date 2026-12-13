@@ -15,5 +15,5 @@ __pycache__/
 # Ignore log files
 *.log
 
-# Local-only reference images
+# Private local example data (never commit or push)
 examples/
