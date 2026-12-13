@@ -14,6 +14,7 @@
 # it falls back to the 10 s on / 10 s off timing parameters
 # below (check the phase offset if you use the fallback).
 #
+# test comment 12/12/2026 4:34 PM PST
 # Usage:
 #   python tile_mfe_map_dF.py [stack.tif] [ain1.csv]
 # With no argument, a file-picker window pops up for the TIFF,
