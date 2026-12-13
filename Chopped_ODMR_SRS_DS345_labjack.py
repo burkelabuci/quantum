@@ -27,22 +27,25 @@ import time
 from datetime import datetime
 import os
 from main import *
-from SR830lockin_settings_achieve import query_lockin_parameters, write_parameters_to_file
+#from SR830lockin_settings_achieve import query_lockin_parameters, write_parameters_to_file
 from Burkelab_Filenaming import create_folder_and_generate_filename_lockin,create_folder_and_generate_filename_csv
-import pyvisa
+
 
 
 #Parameters for the microwave:
-start_frequency = 2820 #in MHz
-stop_frequency = 2920 #in MHz
+start_frequency = 400 #in MHz
+stop_frequency = 500 #in MHz
 
 step_size = int(1) # specing between each frequency point in MHz
-step_time = int(3000) #in milliseconds
+step_time_ms = int(1000) #in milliseconds
+step_time_s = int(step_time_ms * 1e-3) #in seconds
 loopAmount= stop_frequency-start_frequency #how many points to sweep
 plotname = create_folder_and_generate_filename_csv()# Generate unique filename with name mm/dd/yy (eg. 070324)
 
 #arrays that will be used for plot
 frequencies= []
+
+frequencies= [i * 1e6 for i in range(start_frequency, stop_frequency + step_size, step_size)]
 
 
 print(f"Unique filename: {plotname}")
@@ -54,16 +57,16 @@ print("\t \t Initializing Systems \n \n")
 
 #______________________________________________________________________________________________________________
 #connect to GPIB
-os.add_dll_directory("C:/Program Files/Keysight/IO Libraries Suite/bin")
-os.add_dll_directory("C:/Program Files (x86)/Keysight/IO Libraries Suite/bin")
-rm = pyvisa.ResourceManager("C:/Windows/System32/visa32.dll")
+#os.add_dll_directory("C:/Program Files/Keysight/IO Libraries Suite/bin")
+#os.add_dll_directory("C:/Program Files (x86)/Keysight/IO Libraries Suite/bin")
+#rm = pyvisa.ResourceManager("C:/Windows/System32/visa32.dll")
 
 #connect the GPIB with the PC
-lockin = rm.open_resource('GPIB0::8::INSTR')
+#lockin = rm.open_resource('GPIB0::8::INSTR')
 #_____________________________________________________________________________________________________
-print("\t \tGPIB connected, querying lockin parameters\n \n")
+#print("\t \tGPIB connected, querying lockin parameters\n \n")
 # Query the Lock-In parameters
-parameters = query_lockin_parameters()
+#parameters = query_lockin_parameters()
 
 #open the labjack 
 #For Labjack T7 instruction for communication with python, see https://support.labjack.com/docs/python-for-ljm-windows-mac-linux
@@ -94,11 +97,10 @@ intervalHandle = 1
 
 
 #Microwave VCO initialization
-synth = SynthHD("COM3")
+synth = SynthHD("COM4")
 print("\t \t Set Parameters \n \n")
 
-# Define the frequency array in Hz
-frequencies = [i * 1e6 for i in range(start_frequency, stop_frequency, step_size)]
+
 
 synth.write("sweep_freq_low", start_frequency)
 
@@ -111,7 +113,7 @@ print("Frequency high set")
 synth.write("sweep_freq_step",step_size)
 print("Frequency step set")
 
-synth.write("sweep_time_step", step_time)
+synth.write("sweep_time_step", step_time_ms)
 print("Frequency time set")
 
 synth.write("sweep_single", True)
@@ -124,17 +126,18 @@ print("Current time:", current_time.strftime("%Y-%m-%d %H:%M:%S"))
 
 number_of_elements = len(frequencies)
 print("Number of elements in frequencies:", number_of_elements)
-time_to_complete_seconds=number_of_elements*step_time*1e-3
+time_to_complete_seconds=number_of_elements*step_time_s
 completion_time = current_time + timedelta(seconds=time_to_complete_seconds)
 print("Estimated completion time:", completion_time.strftime("%Y-%m-%d %H:%M:%S"))
 print("Starting collecting")
 
-revised_steptime= step_time*1000
+revised_steptime= step_time_ms*1000
 ljm.startInterval(intervalHandle, revised_steptime)
 
 
-#define intensity array
+#define frequency and intensity array
 intensities= []
+frequencies_actual= []
 
 #sweep once the microwave frequencies
 #for sweep continuously:
@@ -144,10 +147,18 @@ print("Actual sweep once true")
 
 #loop over and read the signal from the Labjack T7 and append the value to the intensity array
 j=0
+start_time = time.time()  # Record the start time
 while True:
     try:
+        # Record the start time of this step
+        step_start_time = time.time()
+        elapsed_time = step_start_time - start_time
+        actual_freq = synth.read("freq")
+        frequencies_actual.append(int(actual_freq)*1000)# Convert to Hz for consistency
         results = ljm.eReadNames(handle, numFrames, names)
         intensities.append(abs(results[0]))
+        # Print time, frequency, and Labjack reading
+        print(f"{j+1:4d} | {elapsed_time:8.2f} s | {actual_freq:12.3f} Hz | {results[0]:10.6f}")
         ljm.waitForNextInterval(intervalHandle)
         if loopAmount != "infinite":
             j=j+1
@@ -172,16 +183,16 @@ csv_filepath = plotname  # using plotname as the CSV filename
 df.to_csv(csv_filepath, sep=",")  # save CSV without index
 
 # Get the lock-in parameters and prepare them for adding to the DataFrame
-parameters = write_parameters_to_file(plotname, parameters)
+#parameters = write_parameters_to_file(plotname, parameters)
 
 # Convert parameters dictionary to DataFrame
-params_df = pd.DataFrame([parameters])
+#params_df = pd.DataFrame([parameters])
 
 # Concatenate the DataFrame with parameters DataFrame horizontally
-df_with_params = pd.concat([df, params_df], axis=1)
+#df_with_params = pd.concat([df, params_df], axis=1)
 
 # Save the combined DataFrame to CSV
-df_with_params.to_csv(csv_filepath , sep=",")  # save CSV with index
+#df_with_params.to_csv(csv_filepath , sep=",")  # save CSV with index
 
 print(f'Data file has been saved to {plotname}')
 

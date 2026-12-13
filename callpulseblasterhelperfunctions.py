@@ -67,9 +67,9 @@ seq = ps.createSequence()
 #(tau_ref_ns,tau_laser_ns,tau_mw_ns,tau_padding_before_mw_ns,tau_padding_after_mw_ns,n_repeats,ps)
 # Set channel 0 as refrence (pulse duration in nanoseconds)
 
-create_fig4_teachingpaper_pulse_sequence_SPD(tau_ref_ns,tau_laser_ns,tau_mw_ns,tau_padding_before_mw_ns,tau_padding_after_mw_ns,tau_gate_on_ns,tau_gate_off_ns,n_repeats,ps)
+#create_fig4_teachingpaper_pulse_sequence_SPD(tau_ref_ns,tau_laser_ns,tau_mw_ns,tau_padding_before_mw_ns,tau_padding_after_mw_ns,tau_gate_on_ns,tau_gate_off_ns,n_repeats,ps)
 
-#create_fig4_teachingpaper_pulse_sequence_doublelockin(tau_second_lockin_ns,tau_ref_ns,tau_laser_ns,tau_mw_ns,tau_padding_before_mw_ns,tau_padding_after_mw_ns,n_repeats,ps)
+create_fig4_teachingpaper_pulse_sequence(tau_ref_ns,tau_laser_ns,tau_mw_ns,tau_padding_before_mw_ns,tau_padding_after_mw_ns,n_repeats,ps)
 # Count down from 10
 #print("Countdown....")
 #for i in range(10, 0, -1):
