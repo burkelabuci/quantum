@@ -22,8 +22,13 @@ Then open `http://127.0.0.1:5000` in Google Chrome.
 All ten plots are arranged in a compact five-by-two dashboard. The scale
 controls are hidden by default; use **Show scale controls** to reveal them.
 In the **Original image** panel, choose **Play image series** to view the TIFF
-frames with play/pause and frame-scrubbing controls. The browser receives
-downscaled previews; the original upload is still removed after analysis.
+frames with play/pause, frame-scrubbing, and fullscreen controls. A field
+indicator follows the frame's magnet state (green is on, red is off), and
+the selected playback speed can be 0.5x, 1x, 2x, or 3x. **Gray min** and
+**Gray max** adjust the movie's grayscale dynamic range, and field transitions
+play high and low tones. Without an AIN1 CSV, the field indicator uses the
+timing fallback and is marked as an estimate. The browser receives downscaled
+previews; the original upload is still removed after analysis.
 
 The scale defaults to the existing 0.214 um/pixel calibration at 960 pixels
 wide and rescales automatically with image width. If the image uses a different

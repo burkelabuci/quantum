@@ -73,6 +73,25 @@ def _encode_movie_frames(tif_path, intensity_limit, max_dimension=480):
     return frames
 
 
+def _movie_source_limit(tif_path, fallback_limit):
+    intensity_limit = fallback_limit
+    with tifffile.TiffFile(tif_path) as tif:
+        for page in tif.pages:
+            frame = np.asarray(page.asarray(), dtype=np.float32)
+            if frame.ndim == 3:
+                frame = frame[:, :, :3].mean(axis=2)
+            if frame.ndim != 2:
+                raise ValueError(
+                    f"Movie preview requires 2D TIFF frames; got {frame.shape}."
+                )
+            values = frame[np.isfinite(frame)]
+            if values.size:
+                intensity_limit = max(
+                    intensity_limit, float(np.percentile(values, 99.9))
+                )
+    return max(intensity_limit, 1.0)
+
+
 def _base_layout(title, x_title, y_title, *, square=False):
     layout = {
         "title": {"text": title, "x": 0.5, "xanchor": "center"},
@@ -209,7 +228,8 @@ def _magnet_shapes(x, magnet_state):
     return shapes
 
 
-def _build_charts(data, movie_frames):
+def _build_charts(data, movie_frames, movie_source_limit,
+                  movie_default_limit):
     results = data["results"]
     grid = data["grid"]
     tile_px = data["tile_px"]
@@ -366,6 +386,7 @@ def _build_charts(data, movie_frames):
         "n_x": grid["n_x"],
         "n_y": grid["n_y"],
         "magnet_state": data["magnet_state"],
+        "magnet_state_estimated": "timing fallback" in data["magnet_source"],
         "peak_freq": results["peak_freq"],
         "peak_amp": results["peak_amp"],
         "lsq_amp": results["lsq_amp"],
@@ -377,6 +398,8 @@ def _build_charts(data, movie_frames):
         "charts": charts,
         "tileData": tile_data,
         "movieFrames": movie_frames,
+        "movieSourceLimit": movie_source_limit,
+        "movieDefaultLimit": movie_default_limit,
     }
 
 
@@ -424,11 +447,16 @@ def analyze():
             show_plot=False,
             allow_desktop_magnet_input=False,
         )
-        movie_limit = max(
+        movie_default_limit = max(
             float(np.nanpercentile(result["mean_image"], 99)), 1.0
         )
-        movie_frames = _encode_movie_frames(tif_path, movie_limit)
-        dashboard = _build_charts(result, movie_frames)
+        movie_source_limit = _movie_source_limit(
+            tif_path, movie_default_limit
+        )
+        movie_frames = _encode_movie_frames(tif_path, movie_source_limit)
+        dashboard = _build_charts(
+            result, movie_frames, movie_source_limit, movie_default_limit
+        )
         charts_json = json.dumps(dashboard, cls=PlotlyJSONEncoder)
         return render_template(
             "maglov.html",

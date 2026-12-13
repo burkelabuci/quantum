@@ -26,10 +26,22 @@
     .plot-shell h2 { margin: .1rem 0 .2rem; font-size: clamp(.72rem, .9vw, .95rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .plot { width: 100%; height: clamp(250px, 36vh, 390px); }
     .series-player { display: flex; flex-direction: column; gap: .35rem; }
-    .series-player img { width: 100%; height: calc(100% - 38px); min-height: 0; object-fit: contain; background: #101820; }
-    .series-controls { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .5rem; align-items: center; }
+    .series-player canvas { width: 100%; height: calc(100% - 78px); min-height: 0; object-fit: contain; background: #101820; }
+    .series-controls { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: .5rem; align-items: center; }
     .series-controls button { padding: .35rem .55rem; white-space: nowrap; }
     .series-controls input[type="range"] { min-width: 0; padding: 0; }
+    .series-settings { display: flex; justify-content: space-between; align-items: center; gap: .5rem; min-height: 34px; }
+    .field-state { display: flex; align-items: center; gap: .4rem; white-space: nowrap; font-size: .85rem; }
+    .field-light { width: .9rem; height: .9rem; flex: 0 0 auto; border-radius: 50%; background: #7d8790; }
+    .field-light.is-on { background: #1d9b50; box-shadow: 0 0 0 2px #1d9b5040; }
+    .field-light.is-off { background: #d32f2f; box-shadow: 0 0 0 2px #d32f2f40; }
+    .series-range-limit { display: grid; grid-template-columns: auto 5.5rem auto; align-items: center; gap: .3rem; font-size: .8rem; white-space: nowrap; }
+    .series-range-limit input { width: 100%; min-width: 0; padding: .3rem; }
+    .series-range-limit select { min-width: 0; padding: .3rem; }
+    #series-player:fullscreen { display: flex; width: 100vw; height: 100vh; padding: 1rem; box-sizing: border-box; border-radius: 0; background: #101820; }
+    #series-player:fullscreen canvas { height: calc(100% - 78px); }
+    #series-player:fullscreen .series-controls { color: white; }
+    .series-fullscreen-error { color: #a40000; font-size: .85rem; }
     .series-toggle { margin-top: .35rem; padding: .4rem .65rem; }
     .controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .35rem; margin-top: .55rem; align-items: end; }
     .controls label { font-size: .82rem; }
@@ -86,14 +98,43 @@
         <div id="plot-{{ id }}" class="plot"></div>
         {% if id == "original" %}
         <div id="series-player" class="series-player plot" hidden>
-          <img id="series-frame" alt="TIFF frame 1">
+          <canvas id="series-frame" role="img" aria-label="TIFF frame 1"></canvas>
           <div class="series-controls">
             <button id="series-play" type="button">Pause</button>
             <input id="series-slider" type="range" min="0" value="0" step="1" aria-label="TIFF frame">
             <span id="series-label"></span>
+            <button id="series-fullscreen" type="button">Fullscreen</button>
+          </div>
+          <div class="series-settings">
+            <div class="field-state" role="status" aria-live="polite">
+              <span id="field-light" class="field-light" aria-hidden="true"></span>
+              <span id="field-label">Field state unavailable</span>
+            </div>
+            <label class="series-range-limit" for="series-speed">
+              Speed
+              <select id="series-speed" aria-label="Movie playback speed">
+                <option value="0.5">0.5x</option>
+                <option value="1" selected>1x</option>
+                <option value="2">2x</option>
+                <option value="3">3x</option>
+              </select>
+              <span></span>
+            </label>
+            <label class="series-range-limit" for="series-gray-min">
+              Gray min
+              <input id="series-gray-min" type="number" min="0" step="any" aria-label="Greyscale lower limit in counts">
+              <span>counts</span>
+            </label>
+            <label class="series-range-limit" for="series-gray-max">
+              Gray max
+              <input id="series-gray-max" type="number" min="1" step="any" aria-label="Greyscale upper limit in counts">
+              <span>counts</span>
+            </label>
           </div>
         </div>
         <button id="series-toggle" class="series-toggle" type="button">Play image series</button>
+        <span id="series-fullscreen-error" class="series-fullscreen-error" role="status" aria-live="polite"></span>
+        <span id="series-range-error" class="series-fullscreen-error" role="status" aria-live="polite"></span>
         {% endif %}
         <div class="controls" hidden>
           <label>X minimum<input id="{{ id }}-xmin" type="number" step="any"></label>
@@ -139,9 +180,14 @@
     const charts = dashboard.charts || {};
     const tileData = dashboard.tileData || {};
     const movieFrames = dashboard.movieFrames || [];
+    const movieSourceLimit = dashboard.movieSourceLimit || 1;
+    const movieDefaultLimit = dashboard.movieDefaultLimit || movieSourceLimit;
     let selectedTile = tileData.selected || [0, 0];
     let seriesTimer = null;
     let seriesFrameIndex = 0;
+    let audioContext = null;
+    let previousFieldState = null;
+    let frameLoadToken = 0;
     const plotConfig = {
       displayModeBar: true,
       displaylogo: false,
@@ -276,16 +322,113 @@
       });
     }
 
-    function showSeriesFrame(index) {
+    function playFieldTone(state) {
+      if (state !== true && state !== false) return;
+      if (!audioContext) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return;
+        audioContext = new AudioContextClass();
+      }
+      if (audioContext.state === "suspended") audioContext.resume();
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      const now = audioContext.currentTime;
+      oscillator.type = "sine";
+      oscillator.frequency.setValueAtTime(state ? 880 : 440, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.12, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+      oscillator.connect(gain);
+      gain.connect(audioContext.destination);
+      oscillator.start(now);
+      oscillator.stop(now + 0.13);
+    }
+
+    function renderMovieFrame(image) {
+      const canvas = document.getElementById("series-frame");
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      context.drawImage(image, 0, 0);
+      const lower = Number(document.getElementById("series-gray-min").value);
+      const upper = Number(document.getElementById("series-gray-max").value);
+      if (!Number.isFinite(lower) || !Number.isFinite(upper) || upper <= lower) return;
+      const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+      const pixels = imageData.data;
+      const scale = 255 / (upper - lower);
+      for (let offset = 0; offset < pixels.length; offset += 4) {
+        const source = pixels[offset] * movieSourceLimit / 255;
+        const mapped = Math.max(0, Math.min(255, (source - lower) * scale));
+        pixels[offset] = mapped;
+        pixels[offset + 1] = mapped;
+        pixels[offset + 2] = mapped;
+      }
+      context.putImageData(imageData, 0, 0);
+    }
+
+    function loadMovieFrame(index) {
+      const token = ++frameLoadToken;
+      const image = new Image();
+      image.onload = () => {
+        if (token === frameLoadToken) renderMovieFrame(image);
+      };
+      image.src = movieFrames[index];
+    }
+
+    function showSeriesFrame(index, playTone = true) {
       seriesFrameIndex = Math.max(0, Math.min(index, movieFrames.length - 1));
       const time = tileData.x?.[seriesFrameIndex];
-      document.getElementById("series-frame").src = movieFrames[seriesFrameIndex];
-      document.getElementById("series-frame").alt =
-        `TIFF frame ${seriesFrameIndex + 1}`;
+      loadMovieFrame(seriesFrameIndex);
+      document.getElementById("series-frame").setAttribute("aria-label",
+        `TIFF frame ${seriesFrameIndex + 1}`);
       document.getElementById("series-slider").value = seriesFrameIndex;
       document.getElementById("series-label").textContent =
         `Frame ${seriesFrameIndex + 1} / ${movieFrames.length}` +
         (Number.isFinite(time) ? ` · ${time.toFixed(1)} s` : "");
+      const state = tileData.magnet_state?.[seriesFrameIndex];
+      if (playTone && state !== previousFieldState) playFieldTone(state);
+      previousFieldState = state;
+      const fieldLight = document.getElementById("field-light");
+      const fieldLabel = document.getElementById("field-label");
+      const fieldStatus = document.querySelector(".field-state");
+      fieldLight.classList.toggle("is-on", state === true);
+      fieldLight.classList.toggle("is-off", state === false);
+      fieldLabel.textContent =
+        state === true ? "Field ON" :
+        state === false ? "Field OFF" : "Field state unavailable";
+      const sourceDescription = tileData.magnet_state_estimated
+        ? "estimated from timing fallback"
+        : "based on AIN1 measurements";
+      fieldStatus.setAttribute(
+        "aria-label",
+        state === true || state === false
+          ? `${fieldLabel.textContent}; ${sourceDescription}`
+          : "Field state unavailable"
+      );
+      fieldLabel.title = tileData.magnet_state_estimated
+        ? "Estimated from the timing fallback because no AIN1 CSV was supplied."
+        : "";
+    }
+
+    function updateMovieRange() {
+      const lowerInput = document.getElementById("series-gray-min");
+      const upperInput = document.getElementById("series-gray-max");
+      const lower = Number(lowerInput.value);
+      const upper = Number(upperInput.value);
+      const error = document.getElementById("series-range-error");
+      if (!Number.isFinite(lower) || !Number.isFinite(upper) ||
+          lower < 0 || upper <= lower || upper > movieSourceLimit) {
+        const message =
+          `Use 0 <= gray min < gray max <= ${movieSourceLimit.toPrecision(4)} counts.`;
+        lowerInput.setCustomValidity(message);
+        upperInput.setCustomValidity(message);
+        error.textContent = message;
+        return;
+      }
+      lowerInput.setCustomValidity("");
+      upperInput.setCustomValidity("");
+      error.textContent = "";
+      loadMovieFrame(seriesFrameIndex);
     }
 
     function pauseSeries() {
@@ -300,9 +443,10 @@
       if (movieFrames.length < 2 || seriesTimer !== null) return;
       if (seriesFrameIndex >= movieFrames.length - 1) showSeriesFrame(0);
       document.getElementById("series-play").textContent = "Pause";
+      const speed = Number(document.getElementById("series-speed").value);
       seriesTimer = window.setInterval(() => {
         showSeriesFrame((seriesFrameIndex + 1) % movieFrames.length);
-      }, 150);
+      }, 150 / speed);
     }
 
     function toggleSeries() {
@@ -324,13 +468,59 @@
       }
     }
 
+    function updateFullscreenButton() {
+      const isFullscreen =
+        document.fullscreenElement === document.getElementById("series-player");
+      const button = document.getElementById("series-fullscreen");
+      button.textContent = isFullscreen ? "Exit full screen" : "Fullscreen";
+      button.setAttribute(
+        "aria-label",
+        isFullscreen ? "Exit full screen" : "View movie full screen"
+      );
+    }
+
+    async function toggleSeriesFullscreen() {
+      const player = document.getElementById("series-player");
+      const error = document.getElementById("series-fullscreen-error");
+      error.textContent = "";
+      try {
+        if (document.fullscreenElement === player) {
+          await document.exitFullscreen();
+        } else if (player.requestFullscreen) {
+          await player.requestFullscreen();
+        } else {
+          throw new Error("Fullscreen is not supported by this browser.");
+        }
+      } catch (exception) {
+        error.textContent = `Fullscreen unavailable: ${exception.message}`;
+      }
+    }
+
     async function renderCharts() {
       if (!charts || Object.keys(charts).length === 0) return;
       document.getElementById("results").hidden = false;
       document.getElementById("toggle-controls").addEventListener("click", toggleControls);
       const seriesSlider = document.getElementById("series-slider");
       seriesSlider.max = Math.max(0, movieFrames.length - 1);
+      const lowerInput = document.getElementById("series-gray-min");
+      const upperInput = document.getElementById("series-gray-max");
+      lowerInput.max = String(movieSourceLimit);
+      upperInput.max = String(movieSourceLimit);
+      lowerInput.value = "0";
+      upperInput.value = String(movieDefaultLimit);
+      lowerInput.addEventListener("input", updateMovieRange);
+      upperInput.addEventListener("input", updateMovieRange);
+      document.getElementById("series-speed").addEventListener("change", () => {
+        if (seriesTimer === null) return;
+        pauseSeries();
+        playSeries();
+      });
+      updateMovieRange();
       document.getElementById("series-toggle").addEventListener("click", toggleSeries);
+      document.getElementById("series-fullscreen").addEventListener(
+        "click", toggleSeriesFullscreen
+      );
+      document.addEventListener("fullscreenchange", updateFullscreenButton);
       document.getElementById("series-play").addEventListener("click", () => {
         if (seriesTimer === null) playSeries();
         else pauseSeries();
