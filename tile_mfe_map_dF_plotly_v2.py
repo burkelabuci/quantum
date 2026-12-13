@@ -279,7 +279,8 @@ def magnet_state_from_timing(frame_times):
     return phase < MAGNET_ON_S
 
 
-def get_magnet_state(n_frames, frame_times, ain1_arg=""):
+def get_magnet_state(n_frames, frame_times, ain1_arg="",
+                     *, use_configured_path=True, ask_for_file=True):
     """
     Returns (state, valid_mask, source_text). state is True for
     magnet-on frames; valid_mask excludes switch-transition
@@ -288,8 +289,8 @@ def get_magnet_state(n_frames, frame_times, ain1_arg=""):
     """
     if not RAW_ON_OFF:
         return None, None, ""
-    path = ain1_arg or AIN1_PATH
-    if not path and ASK_FOR_AIN1:
+    path = ain1_arg or (AIN1_PATH if use_configured_path else "")
+    if not path and ASK_FOR_AIN1 and ask_for_file:
         path = pick_csv_file("Select the AIN1 CSV (cancel = timing fallback)")
     if path:
         state, source = magnet_state_from_ain1(path, n_frames, frame_times)
@@ -1387,15 +1388,12 @@ def make_tile_inspector(stem_path, x, series, normalized, fit_mask,
     return fig, show_tile
 
 
-# ------------------------------------------------------------------- main
+# ------------------------------------------------------------------- analysis
 
-def main():
-    tif_path = sys.argv[1] if len(sys.argv) > 1 else pick_file(
-        "Select the CCD TIFF stack")
-    if not tif_path:
-        print("No TIFF selected, stopping.")
-        return
-    ain1_arg = sys.argv[2] if len(sys.argv) > 2 else ""
+def analyze_tiff(tif_path, ain1_arg="", *, um_per_px_override=None,
+                 save_outputs=True, show_plot=SHOW_PLOT,
+                 allow_desktop_magnet_input=True):
+    """Run the full tile analysis and optionally save/show desktop outputs."""
     print(f"TIFF: {tif_path}")
     if ain1_arg:
         print(f"AIN1: {ain1_arg}")
@@ -1406,13 +1404,22 @@ def main():
     for frame in iter_frames(tif_path):
         first_shape = frame.shape
         break
-    um_per_px = UM_PER_PX * CALIBRATION_IMAGE_WIDTH_PX / first_shape[1]
+    if um_per_px_override is None:
+        um_per_px = (UM_PER_PX * CALIBRATION_IMAGE_WIDTH_PX
+                     / first_shape[1])
+    else:
+        um_per_px = float(um_per_px_override)
+        if not np.isfinite(um_per_px) or um_per_px <= 0:
+            raise ValueError("um_per_px_override must be a positive number")
     tile_px = max(1, int(round(TILE_UM / um_per_px)))
     print(f"Frame size {first_shape[1]} x {first_shape[0]} px; "
           f"scale {um_per_px:.3f} um/px "
-          f"(calibration {UM_PER_PX} um/px at {CALIBRATION_IMAGE_WIDTH_PX} px "
-          f"wide, {CALIBRATION_MAGNIFICATION}x objective; a different "
-          f"magnification needs its own calibration)")
+          + ("(manual override)"
+             if um_per_px_override is not None else
+             f"(calibration {UM_PER_PX} um/px at "
+             f"{CALIBRATION_IMAGE_WIDTH_PX} px wide, "
+             f"{CALIBRATION_MAGNIFICATION}x objective; a different "
+             f"magnification needs its own calibration)"))
     print(f"Tile: {TILE_UM:g} um -> {tile_px} px "
           f"(actual {tile_px * um_per_px:.2f} um)")
     stride_um = TILE_UM if TILE_STRIDE_UM is None else TILE_STRIDE_UM
@@ -1441,7 +1448,9 @@ def main():
                         axis=0, ddof=1)
 
     magnet_state, magnet_valid, magnet_source = get_magnet_state(
-        n_frames, x, ain1_arg)
+        n_frames, x, ain1_arg,
+        use_configured_path=allow_desktop_magnet_input,
+        ask_for_file=allow_desktop_magnet_input)
     raw_results = None
     if magnet_state is not None:
         print(f"Magnet state: {magnet_source}")
@@ -1549,7 +1558,7 @@ def main():
     stem = os.path.splitext(os.path.basename(tif_path))[0]
     stem_path = os.path.join(out_dir, stem + OUTPUT_SUFFIX)
     saved = []
-    if SAVE_EXTRA_FIGURES:
+    if save_outputs and SAVE_EXTRA_FIGURES:
         display_maps = make_display_maps(results, grid, tile_px,
                                          mean_image.shape)
         save_mean_image(stem_path, mean_image, grid, tile_px, um_per_px)
@@ -1572,10 +1581,10 @@ def main():
         save_maps_panel(stem_path, display_maps, extent, mean_image, grid,
                         tile_px, um_per_px)
         saved.append(f"{stem_path}_tile_maps.png")
-    if SAVE_CSV:
+    if save_outputs and SAVE_CSV:
         save_tile_csv(stem_path, grid, tile_px, um_per_px, results)
         saved.append(f"{stem_path}_tile_mfe.csv")
-    if SHOW_PLOT or SAVE_INSPECTOR_FIGURE:
+    if save_outputs and (show_plot or SAVE_INSPECTOR_FIGURE):
         fig, show_tile = make_tile_inspector(
             stem_path, x, series, normalized, fit_mask, freqs,
             amplitude, results, grid, tile_px, um_per_px, extent,
@@ -1591,12 +1600,41 @@ def main():
             saved.append(inspector_path)
     if saved:
         print("Saved:\n  " + "\n  ".join(saved))
-    if SHOW_PLOT:
+    if save_outputs and show_plot:
         print("Tile inspector open: click a tile on the map to see "
               "its MFE and DFT analysis; press s to save the tile "
               "detail figure.")
         plt.show()
     plt.close("all")
+    return {
+        "x": x,
+        "series": series,
+        "normalized": normalized,
+        "fit_mask": fit_mask,
+        "freqs": freqs,
+        "amplitude": amplitude,
+        "results": results,
+        "grid": grid,
+        "tile_px": tile_px,
+        "um_per_px": um_per_px,
+        "extent": extent,
+        "mean_image": mean_image,
+        "magnet_state": magnet_state,
+        "magnet_source": magnet_source,
+        "fit_all": fit_all,
+    }
+
+
+# ------------------------------------------------------------------- main
+
+def main():
+    tif_path = sys.argv[1] if len(sys.argv) > 1 else pick_file(
+        "Select the CCD TIFF stack")
+    if not tif_path:
+        print("No TIFF selected, stopping.")
+        return
+    ain1_arg = sys.argv[2] if len(sys.argv) > 2 else ""
+    analyze_tiff(tif_path, ain1_arg)
 
 
 if __name__ == "__main__":
