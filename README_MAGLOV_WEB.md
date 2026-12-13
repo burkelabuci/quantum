@@ -6,12 +6,21 @@ after analysis. It does not upload laboratory data to a remote service.
 
 ## Run
 
+Double-click `start_maglov.bat`. It starts the local server independently of
+VS Code and does not open or request access to your browser.
+
+For a manual setup:
+
 ```powershell
-py -m pip install -r requirements-web.txt
-py maglov_web.py
+py -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements-web.txt
+.venv\Scripts\python.exe maglov_web.py
 ```
 
-Open `http://127.0.0.1:5000`.
+Then open `http://127.0.0.1:5000` in Google Chrome.
+
+All ten plots are arranged in a compact five-by-two dashboard. The scale
+controls are hidden by default; use **Show scale controls** to reveal them.
 
 The scale defaults to the existing 0.214 um/pixel calibration at 960 pixels
 wide and rescales automatically with image width. If the image uses a different
